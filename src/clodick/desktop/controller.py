@@ -15,7 +15,7 @@ from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QCursor, QGuiApplication, QIcon, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
-from clodick import llm, paths
+from clodick import agent, llm, paths
 from clodick.characters import DEFAULT_CHARACTER, Character, builtin_dir, discover
 from clodick.config import Config
 from clodick.core import plan
@@ -51,7 +51,7 @@ from clodick.desktop.idle import idle_seconds
 from clodick.desktop.onboarding import DONE, HELLO, RECONNECT, SHEET, SetupDialog
 from clodick.desktop.sprites import SpriteBook
 from clodick.desktop.themes import THEMES
-from clodick.desktop.widgets import BOTTOM_PAD, BubbleWindow, ChecklistPopup, PetWindow
+from clodick.desktop.widgets import BOTTOM_PAD, BubbleWindow, ChecklistPopup, NowTag, PetWindow
 from clodick.storage.state import EXTERNAL_CHANGE, StateStore
 from clodick.sync import google
 
@@ -91,6 +91,8 @@ PLAN_SHOWN = "plan_shown_day"
 # и клавиатуры значат, что человек вставал: отсчёт начинается заново.
 MOVE_EVERY = timedelta(minutes=60)
 MOVE_IDLE_RESET_SECONDS = 5 * 60
+# Вернулся к компьютеру: мышь тронули не больше стольких секунд назад.
+BACK_SECONDS = 10
 MOVE_LINES = (
     "An hour at the desk. Time to stand up and stretch!",
     "Stand up, roll your shoulders, walk around for a minute.",
@@ -133,6 +135,8 @@ class SetupEnv:
     authorize: Callable = google.authorize
     open_link: Callable = google.open_by_link
     llm_client: Callable = llm.LLMClient
+    # «Сказать клодику»: текст и рабочая папка → короткий ответ Claude.
+    ask_agent: Callable = agent.ask
     load_key: Callable = llm.load_key
     save_key: Callable = llm.save_key
     # Где искать скачанный файл клиента и чем открывать ссылки из помощника.
@@ -184,6 +188,10 @@ class DesktopApp(QObject):
         self._cursor = cursor
         self._read_idle = idle_reader
         self._pruned_on = None
+        # Одно дело на сейчас (ключ пункта) и ушёл ли человек от компьютера.
+        self._now: str | None = None
+        self._away = False
+        self._agent_busy = False
         # С какого момента человек сидит за компьютером без перерыва.
         self._sitting_since = clock()
         # Фоновая синхронизация с Google Таблицей (sync.worker.SheetSync) или None.
@@ -212,6 +220,8 @@ class DesktopApp(QObject):
         self.pet = PetWindow(self._scale)
         self.bubble = BubbleWindow(self.theme)
         self.checklist = ChecklistPopup(self.theme)
+        self.now_tag = NowTag(self.theme)
+        self._tag_on = bool(state.get("now_tag", True))
 
         home = self._restore_position()
         self._move_window(*home)
@@ -283,6 +293,9 @@ class DesktopApp(QObject):
             lambda name, color: self._change_topic(name, color=color)
         )
         self.checklist.focus_requested.connect(self.start_focus)
+        self.checklist.now_skipped.connect(self.skip_now)
+        self.checklist.asked.connect(self.ask_claude)
+        self.now_tag.clicked.connect(self.open_checklist)
         self.checklist.focus_stopped.connect(self.stop_focus)
         self.checklist.note_added.connect(self._add_note)
         self.checklist.note_deleted.connect(self._delete_note)
@@ -309,6 +322,7 @@ class DesktopApp(QObject):
         if self._playful:
             self._cursor_timer.start()
         self._pomodoro_changed(save=False)
+        self._sync_now()
         # Первый запуск: вместо приветствия персонаж знакомится и помогает настроиться.
         first_run = not self._state.get("onboarding_done", False)
         QTimer.singleShot(GREETING_DELAY_MS, self.open_setup if first_run else self._greet)
@@ -330,7 +344,7 @@ class DesktopApp(QObject):
         if visible:
             self._show_windows()
         else:
-            for window in (self.pet, self.bubble, self.checklist):
+            for window in (self.pet, self.bubble, self.checklist, self.now_tag):
                 window.hide()
         self._visible_action.setChecked(visible)
 
@@ -361,6 +375,8 @@ class DesktopApp(QObject):
     def start_focus(self, key: str | None = None) -> None:
         """Фокус на пункте чек-листа или просто фокус. Енот сидит тихо и не гуляет."""
         self.pomodoro.start_focus(self._clock(), key)
+        if key:
+            plan.set_current(self._tracker, self._state, key)
         self.brain.set_walks(False)
         title = self._tracker.title_of(key) if key else None
         minutes = self.pomodoro.config.focus
@@ -384,13 +400,20 @@ class DesktopApp(QObject):
             minutes = self.pomodoro.config.focus
             self._tracker.add_focus(key, started, minutes)
             self._data_changed()
-            if key and self._tracker.title_of(key) is not None:
+            title = self._tracker.title_of(key) if key else None
+            # Привычка за один фокус сделана. Задача — не обязательно: спросим, а не закроем.
+            habit = title is not None and plan.is_habit(self._tracker, key)
+            if habit:
                 self._tracker.mark_done(key, source="focus")
             self.brain.set_walks(self._walks_wanted())
             log.info("фокус закончен: %s", key or "-")
             self._pomodoro_changed()
             self.hop()
-            self.say(f"Focus done! Take a {self.pomodoro.break_minutes} min break.", 10)
+            rest = f"Take a {self.pomodoro.break_minutes} min break."
+            if title is None or habit:
+                self.say(f"Focus done! {rest}", 10)
+            else:
+                self.say(f"{minutes} min on {title}. Done? Tick it. {rest}", 12)
         elif event is Event.BREAK_DONE:
             self._pomodoro_changed()
             self.say("Break's over. Another round?", 10)
@@ -404,15 +427,19 @@ class DesktopApp(QObject):
         self._shown_minutes = self.pomodoro.minutes_left(self._clock())
         self._update_belly()
         self._update_tooltip()
-        self.checklist.set_focus(self._focus_text())
+        self._sync_now()
+        self.checklist.set_focus(self._focus_text(card=True))
         if self.checklist.isVisible():
             self._refresh_checklist()
         self._stop_focus_action.setEnabled(self.pomodoro.active)
 
-    def _focus_text(self) -> str | None:
+    def _focus_text(self, card: bool = False) -> str | None:
+        """Строка таймера. В карточке «Сейчас» дело уже названо: там без названия."""
         p = self.pomodoro
         if p.phase is Phase.FOCUS:
             title = self._tracker.title_of(p.key) if p.key else None
+            if card and p.key == self._now:
+                title = None
             return f"Focus{f': {title}' if title else ''} · {self._shown_minutes} min left"
         if p.phase is Phase.BREAK:
             return f"Break · {self._shown_minutes} min left"
@@ -513,7 +540,7 @@ class DesktopApp(QObject):
 
     def _fill_checklist(self) -> None:
         self.checklist.set_topics(self._tracker.topics(), self._state.get("topic") or "")
-        self._show_plan()
+        self._sync_now()
         self.checklist.set_status(self._tracker.status(), self._ram, self._tracker.focus_count())
 
     def _show_plan(self) -> list[plan.PlanItem]:
@@ -521,6 +548,99 @@ class DesktopApp(QObject):
         items = plan.todays_plan(self._tracker, self._state) if plan.enabled(self._tracker) else []
         self.checklist.set_plan([i.key for i in items if i.key], plan.plan_line(items))
         return items
+
+    # --- одно дело сейчас ---
+
+    def _sync_now(self) -> list[plan.PlanItem]:
+        """Пересчитать текущее дело и показать его в карточке чек-листа и на табличке."""
+        items = self._show_plan()
+        before = self._now
+        self._now = plan.current_key(self._tracker, self._state, items)
+        title = self._tracker.title_of(self._now) if self._now else None
+        if self._now != before:
+            log.info("сейчас: %s", title or "-")
+        self.checklist.set_now(self._now, title or "")
+        self._update_now_tag()
+        return items
+
+    def _now_title(self) -> str | None:
+        return self._tracker.title_of(self._now) if self._now else None
+
+    def _update_now_tag(self) -> None:
+        title = self._now_title() or ""
+        phase = self.pomodoro.phase
+        suffix = f" · {self._shown_minutes} min" if phase is Phase.FOCUS else ""
+        if phase is Phase.BREAK:
+            title, suffix = "Break", f" · {self._shown_minutes} min"
+        self.now_tag.set_text(title if self._tag_on else "", suffix)
+        self._place_tag()
+
+    def _place_tag(self) -> None:
+        if not self.now_tag.text or not self.visible:
+            self.now_tag.hide()
+            return
+        # У места персонажа, а не у него самого: табличка не ездит за ним на прогулке.
+        hx, hy = (round(v) for v in self.brain.home)
+        self.now_tag.place_beside(QRect(QPoint(hx, hy), self._pet_size()), self._screen_rect())
+        self.now_tag.show()
+
+    def set_now_tag(self, on: bool) -> None:
+        self._state.set("now_tag", on)
+        self._tag_on = on
+        self._tag_action.setChecked(on)
+        self._update_now_tag()
+
+    def skip_now(self) -> None:
+        """Отложить текущее дело: взять следующее из очереди."""
+        items = self._show_plan()
+        chosen = plan.skip_current(self._tracker, self._state, items)
+        log.info("текущее дело отложено, дальше: %s", chosen or "-")
+        if self.checklist.isVisible():
+            self._refresh_checklist()
+        else:
+            self._sync_now()
+
+    def _welcome_back(self) -> None:
+        """Человек вернулся к компьютеру: напомнить одно дело, пока он не отвлёкся."""
+        title = self._now_title()
+        if title and self._reminders_on and self.pomodoro.phase is not Phase.FOCUS:
+            self.say(f"Back to: {title}", 7, wave=False)
+
+    def _watch_away(self) -> None:
+        idle = self._read_idle()
+        if idle >= MOVE_IDLE_RESET_SECONDS:
+            self._away = True
+        elif self._away and idle < BACK_SECONDS:
+            self._away = False
+            self._welcome_back()
+
+    # --- сказать клодику ---
+
+    def ask_claude(self, text: str) -> None:
+        """Текст из поля чек-листа уходит Claude: он разбирает его в задачи через MCP."""
+        if self._agent_busy:
+            self.checklist.set_agent("Claude is still on the previous one…")
+            return
+        self._agent_busy = True
+        self.checklist.set_agent("Claude is working…")
+        self._reanchor_checklist()
+        workdir = self._env.data_dir / "agent"
+        log.info("Claude: запрос на %s символов", len(text))
+
+        def done(reply, error) -> None:
+            self._agent_busy = False
+            if isinstance(error, agent.AgentError):
+                reply = str(error)
+            elif error is not None:
+                reply = f"Claude failed: {error}"
+            log.info("Claude: %s", reply)
+            self.checklist.set_agent(reply)
+            if self.checklist.isVisible():
+                self._refresh_checklist()
+            else:
+                self.say(reply, seconds=max(8, min(30, len(reply) / 12)), wave=False)
+
+        self._background(lambda: self._env.ask_agent(text, workdir), done)
 
     def check_reminders_now(self) -> None:
         """Для тестов и отладки: проверить напоминания немедленно."""
@@ -548,17 +668,30 @@ class DesktopApp(QObject):
         else:
             self._tracker.unmark(key)
         status = self._tracker.status()
-        day_plan = self._show_plan()
+        was_now = self._now
+        day_plan = self._sync_now()
         self.checklist.set_status(status, self._ram, self._tracker.focus_count())
         log.info("%s %s через окно", "done" if checked else "undo", key)
         self._data_changed()
         if checked and status.all_done:
             self.say(DONE_TEXT, seconds=6)
-        elif checked and any(i.key == key for i in day_plan):
-            self.say(plan.plan_text(day_plan), seconds=8)
+        elif checked and (key == was_now or any(i.key == key for i in day_plan)):
+            # Без взмаха: он перебил бы радость от сделанного дела.
+            self.say(self._after_done_text(key, day_plan), seconds=8, wave=False)
         if checked:
             # Сразу предложить записать результат. Не обязательно: можно просто закрыть.
             self.checklist.ask_note(key)
+
+    def _after_done_text(self, key: str, day_plan: list[plan.PlanItem]) -> str:
+        """Что сказать после галочки: как идёт план и что дальше."""
+        parts = []
+        if any(i.key == key for i in day_plan):
+            left = sum(not i.done for i in day_plan)
+            done = len(day_plan) - left
+            parts.append(f"Plan {done}/{len(day_plan)}." if left else "Today's plan is done!")
+        title = self._now_title()
+        parts.append(f"Next: {title}." if title else "Nothing else queued.")
+        return " ".join(parts)
 
     def _add_task(self, text: str, daily: bool, topic: str = "") -> None:
         """Задача из строки чек-листа: «мага: отчёт до пт в 15:00»."""
@@ -1031,6 +1164,7 @@ class DesktopApp(QObject):
 
     def _check_reminders(self) -> None:
         self._prune_done()
+        self._sync_now()
         self._check_move()
         due = self._reminder_clock.check(self._clock())
         if self.pomodoro.phase is Phase.FOCUS:
@@ -1142,6 +1276,7 @@ class DesktopApp(QObject):
         dt, self._last_tick = now - self._last_tick, now
         hour = self._clock().hour
         self.brain.sleepy = hour >= NIGHT_FROM or hour < NIGHT_TO
+        self._watch_away()
         if self.pomodoro.active:
             self._check_pomodoro()
         phase = self.pomodoro.phase
@@ -1381,6 +1516,7 @@ class DesktopApp(QObject):
         self.brain.area = self._area()
         self.brain.place(float(pos.x()), float(pos.y()))
         self._after_brain_change()
+        self._place_tag()
         if self.bubble.isVisible():
             self._place_bubble()
 
@@ -1461,6 +1597,7 @@ class DesktopApp(QObject):
         self._place_pet()
         self.pet.show()
         self.pet.raise_()
+        self._place_tag()
 
     def _refresh_ram(self) -> None:
         try:
@@ -1518,6 +1655,9 @@ class DesktopApp(QObject):
         self._move_action = QAction("Move breaks every hour", menu, checkable=True)
         self._move_action.setChecked(self._move_on)
         self._move_action.toggled.connect(self.set_move_breaks)
+        self._tag_action = QAction("Show current task", menu, checkable=True)
+        self._tag_action.setChecked(self._tag_on)
+        self._tag_action.toggled.connect(self.set_now_tag)
         self._autostart_action = QAction("Start with Windows", menu, checkable=True)
         self._autostart_action.setChecked(autostart.is_enabled())
         self._autostart_action.setEnabled(autostart.supported())
@@ -1527,6 +1667,7 @@ class DesktopApp(QObject):
             self._walks_action,
             self._reminders_action,
             self._move_action,
+            self._tag_action,
             self._playful_action,
             self._chatty_action,
             self._belly_action,

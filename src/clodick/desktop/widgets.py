@@ -350,8 +350,37 @@ def checklist_style(theme: Theme) -> str:
     t = theme
     return f"""
 #panel {{
-    background: {t.panel_bg}; border: 2px solid {t.panel_border};
+    background: {t.panel_bg}; border: 1px solid {t.panel_border};
     border-radius: {t.radius}px;
+}}
+QFrame#now {{
+    background: {t.box_bg}; border: 1px solid {t.panel_border};
+    border-left: 3px solid {t.accent}; border-radius: 8px;
+}}
+QLabel#nowcap {{ color: {t.accent}; font-size: 10px; font-weight: 700; }}
+QLabel#nowtitle {{ font-size: 15px; font-weight: 600; font-family: {t.title_font}; }}
+QToolButton#nowbtn, QToolButton#stop {{
+    color: {t.muted}; background: transparent; border: 1px solid {t.muted};
+    border-radius: 6px; font-size: 12px; padding: 2px 8px; font-family: {t.body_font};
+}}
+QToolButton#nowbtn:hover, QToolButton#stop:hover {{ color: {t.text}; border-color: {t.text}; }}
+QToolButton#nowdone {{
+    color: {t.panel_bg}; background: {t.accent}; border: 1px solid {t.accent};
+    border-radius: 6px; font-size: 12px; font-weight: 600; padding: 2px 10px;
+    font-family: {t.body_font};
+}}
+QToolButton#ask {{
+    color: {t.muted}; background: transparent; border: 1px solid {t.muted};
+    border-radius: 6px; font-size: 13px; padding: 2px 6px;
+}}
+QToolButton#ask:hover {{ color: {t.text}; border-color: {t.text}; }}
+QToolButton#ask:checked {{
+    color: {t.panel_bg}; background: {t.accent}; border-color: {t.accent};
+}}
+QWidget#rowactions {{ background: {t.panel_bg}; }}
+QLabel#agent {{
+    color: {t.text}; background: {t.box_bg}; border: 1px solid {t.panel_border};
+    border-radius: 6px; padding: 5px 7px; font-size: 12px;
 }}
 QLabel {{ color: {t.text}; font-size: 13px; font-family: {t.body_font}; }}
 QLabel#title {{ font-weight: 600; font-size: 16px; font-family: {t.title_font}; }}
@@ -369,8 +398,9 @@ QCheckBox {{
     font-family: {t.body_font};
 }}
 QCheckBox:checked {{ color: {t.muted}; }}
+QCheckBox[now="true"] {{ font-weight: 700; }}
 QCheckBox::indicator {{
-    width: 14px; height: 14px; border: 2px solid {t.muted}; border-radius: 4px;
+    width: 14px; height: 14px; border: 2px solid {t.muted}; border-radius: 9px;
     background: {t.box_bg};
 }}
 QCheckBox::indicator:checked {{ background: {t.accent}; border-color: {t.accent}; }}
@@ -391,12 +421,7 @@ QToolButton#focus {{
     color: {t.muted}; background: transparent; border: none; font-size: 12px; padding: 0 2px;
 }}
 QToolButton#focus:hover {{ color: {t.accent}; }}
-QLabel#focusline {{ color: {t.accent}; font-weight: 600; font-size: 13px; }}
-QToolButton#stop {{
-    color: {t.muted}; background: transparent; border: 1px solid {t.muted};
-    border-radius: 5px; font-size: 11px; padding: 1px 6px;
-}}
-QToolButton#stop:hover {{ color: {t.text}; border-color: {t.text}; }}
+QLabel#focusline {{ color: {t.accent}; font-weight: 600; font-size: 12px; }}
 QToolButton#note {{
     color: {t.muted}; background: transparent; border: none; font-size: 13px; padding: 0 2px;
 }}
@@ -463,6 +488,118 @@ def meta_text(category, day, show_project: bool = True) -> tuple[str, bool]:
     if category.time:
         parts.append(category.time)
     return " · ".join(parts), late
+
+
+class NowTag(QWidget):
+    """Табличка рядом с персонажем: чем заняться сейчас. Всегда на виду, клик — чек-лист."""
+
+    clicked = Signal()
+
+    MAX_WIDTH = 260
+    PAD_X, PAD_Y = 9, 4
+    MARK = 12  # место под значок слева
+
+    def __init__(self, theme: Theme = THEMES["classic"]) -> None:
+        super().__init__(None, OVERLAY_FLAGS)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._theme = theme
+        self._font = make_font(theme.body_font, 12)
+        self._text = ""
+
+    @property
+    def text(self) -> str:
+        return self._text
+
+    def set_text(self, title: str, suffix: str = "") -> None:
+        """Показать дело. Длинное название обрезается, suffix (время) виден всегда.
+
+        Пустое название — спрятать табличку.
+        """
+        if not title:
+            self._text = ""
+            self.hide()
+            return
+        metrics = QFontMetrics(self._font)
+        room = self.MAX_WIDTH - 2 * self.PAD_X - self.MARK - metrics.horizontalAdvance(suffix)
+        self._text = metrics.elidedText(title, Qt.TextElideMode.ElideRight, room) + suffix
+        width = metrics.horizontalAdvance(self._text) + 2 * self.PAD_X + self.MARK + 2
+        self.setFixedSize(width, metrics.height() + 2 * self.PAD_Y + 2)
+        self.update()
+
+    def place_beside(self, anchor: QRect, screen_rect: QRect) -> None:
+        """Слева от anchor у его низа; если слева нет места — справа."""
+        x = anchor.left() - self.width() - 4
+        if x < screen_rect.left():
+            x = min(anchor.right() + 4, screen_rect.right() - self.width())
+        y = min(anchor.bottom(), screen_rect.bottom()) - self.height()
+        self.move(x, y)
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        body = QRectF(1, 1, self.width() - 2, self.height() - 2)
+        painter.setPen(QPen(QColor(self._theme.accent), 1))
+        painter.setBrush(QColor(self._theme.panel_bg))
+        painter.drawRoundedRect(body, body.height() / 2, body.height() / 2)
+        # Значок «идёт»: треугольник. Рисуем сами — не в каждом шрифте есть ▶.
+        mid = self.height() / 2
+        mark = QPainterPath()
+        mark.moveTo(self.PAD_X, mid - 4)
+        mark.lineTo(self.PAD_X + 7, mid)
+        mark.lineTo(self.PAD_X, mid + 4)
+        mark.closeSubpath()
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(self._theme.accent))
+        painter.drawPath(mark)
+        painter.setFont(self._font)
+        painter.setPen(QColor(self._theme.text))
+        text = self.rect().adjusted(self.PAD_X + self.MARK, 0, -self.PAD_X, 0)
+        painter.drawText(
+            text, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self._text
+        )
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+
+
+class TaskRow(QWidget):
+    """Строка задачи. Кнопки появляются под мышкой поверх правого края строки.
+
+    Места в раскладке они не занимают: название идёт на всю ширину окна, а список
+    читается как список дел, без трёх значков у каждой строки.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._actions = QWidget(self, objectName="rowactions")
+        self._bar = QHBoxLayout(self._actions)
+        self._bar.setContentsMargins(6, 0, 0, 0)
+        self._bar.setSpacing(2)
+        self._actions.hide()
+
+    def add_button(self, button: QToolButton) -> None:
+        self._bar.addWidget(button)
+
+    def _place_actions(self) -> None:
+        self._actions.adjustSize()
+        self._actions.move(self.width() - self._actions.width(), 0)
+        self._actions.raise_()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._place_actions()
+
+    def enterEvent(self, event) -> None:
+        self._place_actions()
+        self._actions.show()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._actions.hide()
+        super().leaveEvent(event)
 
 
 class TaskBox(QCheckBox):
@@ -582,6 +719,10 @@ class ChecklistPopup(QWidget):
     # Pomodoro: запустить фокус на пункте и остановить текущий.
     focus_requested = Signal(str)
     focus_stopped = Signal()
+    # Отложить текущее дело и взять следующее.
+    now_skipped = Signal()
+    # Текст для Claude из поля внизу: вставленные сообщения, просьба разобрать задачи.
+    asked = Signal(str)
     # Заметки: добавить к пункту, удалить по id. resized — окно поменяло размер.
     note_added = Signal(str, str)
     note_deleted = Signal(int)
@@ -632,32 +773,58 @@ class ChecklistPopup(QWidget):
         self._list = TaskList(self.TOPICS_WIDTH)
         self._items = self._list.items
 
-        self.new_task = QLineEdit(placeholderText="Add a task…  maga: report by fri")
+        self.new_task = QLineEdit(placeholderText="Task…  maga: report by fri")
         self.new_task.setToolTip(
             "project: title, then a deadline — by fri, tomorrow, 02.10, in 3 days — and a time"
         )
         self.new_task.returnPressed.connect(self._submit)
         self.new_task_daily = QCheckBox("daily", objectName="daily")
         self.new_task_daily.setToolTip("Repeat every day")
+        self.ask_button = QToolButton(objectName="ask", text="✦", checkable=True)
+        self.ask_button.setToolTip("Tell Claude: paste messages, ask it to sort them into tasks")
+        self.ask_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.ask_button.toggled.connect(lambda _on: self._update_adder())
         adder = QHBoxLayout()
         adder.setSpacing(8)
+        adder.addWidget(self.ask_button)
         adder.addWidget(self.new_task, 1)
         adder.addWidget(self.new_task_daily)
+        # Ответ Claude: остаётся до следующей просьбы.
+        self.agent_label = QLabel(objectName="agent", wordWrap=True)
+        self.agent_label.hide()
 
         self._plan_keys: tuple[str, ...] = ()
         self.plan_label = QLabel(objectName="meta", wordWrap=True)
         self.plan_label.hide()
 
+        # Карточка «Сейчас»: одно дело, таймер фокуса и что с ним сделать.
+        self._now_key: str | None = None
+        self._now = QFrame(objectName="now")
+        self.now_title = QLabel(objectName="nowtitle", wordWrap=True)
         self.focus_line = QLabel(objectName="focusline", wordWrap=True)
-        self.stop_button = QToolButton(objectName="stop", text="Stop")
-        self.stop_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.focus_line.hide()
+        self.now_done = self._now_button("nowdone", "✓ Done", "Mark it done")
+        self.now_done.clicked.connect(lambda: self.toggled.emit(self._now_key, True))
+        self.now_focus = self._now_button("nowbtn", "▶ Focus", "Start a focus timer on it")
+        self.now_focus.clicked.connect(lambda: self.focus_requested.emit(self._now_key))
+        self.stop_button = self._now_button("stop", "Stop", "Stop the timer")
         self.stop_button.clicked.connect(self.focus_stopped)
-        self._focus_row = QWidget()
-        focus_layout = QHBoxLayout(self._focus_row)
-        focus_layout.setContentsMargins(0, 0, 0, 0)
-        focus_layout.addWidget(self.focus_line, 1)
-        focus_layout.addWidget(self.stop_button)
-        self._focus_row.hide()
+        self.stop_button.hide()
+        self.now_skip = self._now_button("nowbtn", "Later →", "Put it off and take the next one")
+        self.now_skip.clicked.connect(self.now_skipped)
+        now_buttons = QHBoxLayout()
+        now_buttons.setSpacing(6)
+        for button in (self.now_done, self.now_focus, self.stop_button, self.now_skip):
+            now_buttons.addWidget(button)
+        now_buttons.addStretch()
+        card = QVBoxLayout(self._now)
+        card.setContentsMargins(10, 7, 10, 8)
+        card.setSpacing(4)
+        card.addWidget(QLabel("NOW", objectName="nowcap"))
+        card.addWidget(self.now_title)
+        card.addWidget(self.focus_line)
+        card.addLayout(now_buttons)
+        self._now.hide()
 
         self._footer = QLabel(objectName="footer")
 
@@ -665,11 +832,12 @@ class ChecklistPopup(QWidget):
         layout.setContentsMargins(14, 12, 14, 10)
         layout.setSpacing(8)
         layout.addLayout(header)
+        layout.addWidget(self._now)
         layout.addLayout(self._topic_rows)
         layout.addWidget(self.topic_edit)
         layout.addWidget(self.plan_label)
-        layout.addWidget(self._focus_row)
         layout.addWidget(self._list)
+        layout.addWidget(self.agent_label)
         layout.addLayout(adder)
         layout.addWidget(self._footer)
         self._boxes: dict[str, QCheckBox] = {}
@@ -696,10 +864,40 @@ class ChecklistPopup(QWidget):
     def boxes(self) -> dict[str, QCheckBox]:
         return self._boxes
 
+    @staticmethod
+    def _now_button(name: str, text: str, tip: str) -> QToolButton:
+        button = QToolButton(objectName=name, text=text)
+        button.setToolTip(tip)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        return button
+
     def set_focus(self, text: str | None) -> None:
-        """Строка текущего фокуса или перерыва под заголовком. None — спрятать."""
+        """Таймер фокуса или перерыва в карточке «Сейчас». None — таймер не идёт."""
         self.focus_line.setText(text or "")
-        self._focus_row.setVisible(bool(text))
+        self.focus_line.setVisible(bool(text))
+        self.stop_button.setVisible(bool(text))
+        self._update_now()
+        self._relayout()
+
+    def set_now(self, key: str | None, title: str = "") -> None:
+        """Одно дело на сейчас: оно в карточке наверху и выделено в списке."""
+        self._now_key = key
+        self.now_title.setText(title if key else "")
+        self._update_now()
+
+    def _update_now(self) -> None:
+        running = bool(self.focus_line.text())
+        has_task = self._now_key is not None
+        self.now_title.setVisible(has_task)
+        self.now_done.setVisible(has_task)
+        self.now_skip.setVisible(has_task)
+        self.now_focus.setVisible(has_task and not running)
+        self._now.setVisible(has_task or running)
+
+    def set_agent(self, text: str) -> None:
+        """Ответ Claude или «работаю» над полем ввода. Пустая строка — убрать."""
+        self.agent_label.setText(text)
+        self.agent_label.setVisible(bool(text))
         self._relayout()
 
     def set_plan(self, keys: list[str], line: str) -> None:
@@ -878,11 +1076,15 @@ class ChecklistPopup(QWidget):
 
     def _update_adder(self) -> None:
         topic = self.current_topic()
+        if self.ask_button.isChecked():
+            self.new_task.setPlaceholderText("Tell Claude…  paste messages to sort")
+            self.new_task_daily.hide()
+            return
         if topic is None:
-            self.new_task.setPlaceholderText("Add a task…  maga: report by fri")
+            self.new_task.setPlaceholderText("Task…  maga: report by fri")
         else:
-            example = "stretch 10 min" if topic.daily else "report by fri 15:00"
-            self.new_task.setPlaceholderText(f"Add to {topic.name}…  {example}")
+            example = "stretch 10 min" if topic.daily else "report by fri"
+            self.new_task.setPlaceholderText(f"To {topic.name}…  {example}")
         # В ежедневной теме всё и так каждый день: галочка не нужна.
         self.new_task_daily.setVisible(topic is None or not topic.daily)
 
@@ -916,6 +1118,7 @@ class ChecklistPopup(QWidget):
         ]
         signature.append(("topic", self._topic, *(t.color for t in self._topics)))
         signature.append(("plan", *self._plan_keys))
+        signature.append(("now", self._now_key))
         if signature != self._signature:
             self._signature = signature
             self._rebuild(status)
@@ -987,6 +1190,9 @@ class ChecklistPopup(QWidget):
         if not title:
             return
         self.new_task.clear()
+        if self.ask_button.isChecked():
+            self.asked.emit(title)
+            return
         self.task_added.emit(title, self.new_task_daily.isChecked(), self._topic)
 
     def _rebuild(self, status: DayStatus) -> None:
@@ -1004,8 +1210,9 @@ class ChecklistPopup(QWidget):
         self.note_delete_buttons = {}
         self.meta_labels = {}
         self.section_label = None
-        # Пункты плана наверху и в его порядке: остальной порядок не меняется.
-        place = {key: index for index, key in enumerate(self._plan_keys)}
+        # Наверху текущее дело, за ним пункты плана в его порядке; остальной порядок прежний.
+        first = (self._now_key, *(k for k in self._plan_keys if k != self._now_key))
+        place = {key: index for index, key in enumerate(first)}
         for item in sorted(status.items, key=lambda i: place.get(i.category.key, len(place))):
             self._add_row(item, status.day)
         if not status.items and not status.upcoming:
@@ -1024,7 +1231,7 @@ class ChecklistPopup(QWidget):
     def _add_row(self, item, day) -> None:
         """Строка пункта: галочка, подпись со сроком, кнопки, под ней заметки."""
         key = item.category.key
-        row = QWidget()
+        row = TaskRow()
         column = QVBoxLayout(row)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(1)
@@ -1032,6 +1239,7 @@ class ChecklistPopup(QWidget):
         line.setContentsMargins(0, 0, 0, 0)
         column.addLayout(line)
         box = TaskBox(item.category.title, self._theme)
+        box.setProperty("now", key == self._now_key)
         box.setToolTip(item.category.details)
         box.setCursor(Qt.CursorShape.PointingHandCursor)
         box.toggled.connect(lambda checked, key=key: self.toggled.emit(key, checked))
@@ -1041,25 +1249,24 @@ class ChecklistPopup(QWidget):
             box.customContextMenuRequested.connect(
                 lambda pos, key=key, box=box: self.task_menu(key).exec(box.mapToGlobal(pos))
             )
-        top = Qt.AlignmentFlag.AlignTop  # кнопки тоже у первой строки
         note = QToolButton(objectName="note", text="✎")
         note.setToolTip("Add a note or result")
         note.setCursor(Qt.CursorShape.PointingHandCursor)
         note.clicked.connect(lambda _=False, key=key: self.ask_note(key))
-        line.addWidget(note, 0, top)
+        row.add_button(note)
         self.note_buttons[key] = note
         focus = QToolButton(objectName="focus", text="▶")
-        focus.setToolTip("Start a focus session on this")
+        focus.setToolTip("Do this now: make it the current task and start a focus timer")
         focus.setCursor(Qt.CursorShape.PointingHandCursor)
         focus.clicked.connect(lambda _=False, key=key: self.focus_requested.emit(key))
-        line.addWidget(focus, 0, top)
+        row.add_button(focus)
         self.focus_buttons[key] = focus
         if item.category.custom:
             remove = QToolButton(objectName="remove", text="×")
             remove.setToolTip("Delete task")
             remove.setCursor(Qt.CursorShape.PointingHandCursor)
             remove.clicked.connect(lambda _=False, key=key: self.task_removed.emit(key))
-            line.addWidget(remove, 0, top)
+            row.add_button(remove)
             self.remove_buttons[key] = remove
         meta, late = meta_text(item.category, day, show_project=not self._topic)
         star = "★ " if key in self._plan_keys else ""

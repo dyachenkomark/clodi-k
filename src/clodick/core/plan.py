@@ -188,3 +188,62 @@ def facts(items: list[PlanItem]) -> list[str]:
         where = f"{item.direction}, " if item.direction else ""
         lines.append(f"- {item.title} ({where}{item.why}): {mark}")
     return lines
+
+
+# --- одно дело сейчас ---
+
+NOW_KEY = "now_task"
+
+
+def is_habit(tracker: Tracker, key: str) -> bool:
+    """Привычка или ежедневная задача: отмечается по дням, а не закрывается навсегда."""
+    return any(i.category.key == key and i.category.daily for i in tracker.status().items)
+
+
+def queue(tracker: Tracker, items: list[PlanItem]) -> list[str]:
+    """Очередь дел на сегодня: план, потом разовые задачи, потом ежедневное."""
+    status = tracker.status()
+    keys = [i.key for i in items if i.key and not i.done]
+    rest = [s.category for s in status.items if not s.done and s.category.key not in keys]
+    keys += [c.key for c in rest if c.custom and not c.daily]
+    keys += [c.key for c in rest if not c.custom or c.daily]
+    return keys
+
+
+def _saved_now(tracker: Tracker, state: StateStore) -> dict:
+    saved = state.get(NOW_KEY) or {}
+    return saved if saved.get("day") == tracker.today().isoformat() else {}
+
+
+def current_key(tracker: Tracker, state: StateStore, items: list[PlanItem]) -> str | None:
+    """Чем заняться сейчас: выбранное человеком, пока не сделано, иначе первое в очереди."""
+    saved = _saved_now(tracker, state)
+    key = saved.get("key")
+    if key and tracker.is_done(key) is False:
+        return key
+    skipped = saved.get("skipped", [])
+    waiting = queue(tracker, items)
+    return next((k for k in waiting if k not in skipped), waiting[0] if waiting else None)
+
+
+def set_current(
+    tracker: Tracker, state: StateStore, key: str, skipped: list[str] | tuple = ()
+) -> None:
+    day = tracker.today().isoformat()
+    state.set(NOW_KEY, {"day": day, "key": key, "skipped": list(skipped)})
+
+
+def skip_current(tracker: Tracker, state: StateStore, items: list[PlanItem]) -> str | None:
+    """Отложить текущее дело и взять следующее. По кругу: отложенное вернётся в конце."""
+    now = current_key(tracker, state, items)
+    if now is None:
+        return None
+    skipped = [*_saved_now(tracker, state).get("skipped", []), now]
+    waiting = queue(tracker, items)
+    fresh = [k for k in waiting if k not in skipped]
+    if not fresh:  # всё уже откладывали: новый круг
+        skipped = [now]
+        fresh = [k for k in waiting if k != now]
+    chosen = fresh[0] if fresh else now
+    set_current(tracker, state, chosen, skipped)
+    return chosen

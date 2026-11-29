@@ -2,13 +2,13 @@ import dataclasses
 import random
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
 pytest.importorskip("PySide6.QtWidgets")
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -63,7 +63,7 @@ def make_desktop(qapp, config, repo):
 
     yield factory
     for desktop in created:
-        for window in (desktop.pet, desktop.bubble, desktop.checklist):
+        for window in (desktop.pet, desktop.bubble, desktop.checklist, desktop.now_tag):
             window.close()
             window.deleteLater()
     qapp.processEvents()
@@ -440,7 +440,8 @@ def test_pomodoro_focus_marks_task_and_starts_break(make_desktop):
     assert desktop.pomodoro.phase.value == "focus"
     assert not desktop.brain.walks
     assert desktop.pet.belly_text == "25"
-    assert desktop.checklist.focus_line.text() == "Focus: Sport · 25 min left"
+    assert desktop.checklist.focus_line.text() == "Focus · 25 min left"
+    assert desktop.checklist.now_title.text() == "Sport"
 
     clock.now = datetime(2026, 9, 26, 9, 10, 30)
     desktop._check_pomodoro()
@@ -889,7 +890,7 @@ def test_plan_in_the_checklist_and_said_once_a_morning(make_desktop):
 
     checklist.boxes[task.key].click()
     assert checklist.plan_label.text() == "★ Plan 1/1"
-    assert desktop.bubble.text == "Today's plan is done!"
+    assert desktop.bubble.text == "Today's plan is done! Next: milk."
 
 
 def test_task_details_show_as_a_tooltip(make_desktop):
@@ -900,15 +901,145 @@ def test_task_details_show_as_a_tooltip(make_desktop):
     assert desktop.checklist.boxes[task.key].toolTip() == "ask about the fee"
 
 
+def test_one_task_now_card_tag_and_next(make_desktop):
+    desktop, tracker, _ = make_desktop()
+    report = tracker.add_from_text("report")
+    milk = tracker.add_from_text("milk")
+    desktop.open_checklist()
+    checklist = desktop.checklist
+    # Разовые задачи идут раньше привычек: первая из них и есть «сейчас».
+    assert checklist.now_title.text() == "report" and checklist._now.isVisible()
+    assert desktop.now_tag.text == "report" and desktop.now_tag.isVisible()
+    assert checklist.boxes[report.key].property("now") is True
+    assert not checklist.focus_line.isVisible() and checklist.now_focus.isVisible()
+
+    checklist.now_skip.click()  # отложил: следующая
+    assert checklist.now_title.text() == "milk" and desktop.now_tag.text == "milk"
+
+    checklist.focus_buttons[report.key].click()  # ▶ у строки: это дело и таймер на него
+    assert checklist.now_title.text() == "report"
+    assert desktop.now_tag.text == "report · 25 min"
+    assert checklist.focus_line.text() == "Focus · 25 min left"
+    assert checklist.stop_button.isVisible() and not checklist.now_focus.isVisible()
+    checklist.stop_button.click()
+
+    desktop.bubble.hide()
+    checklist.now_done.click()
+    assert tracker.is_done(report.key)
+    assert checklist.now_title.text() == "milk"
+    assert desktop.bubble.text == "Next: milk."
+
+    desktop.set_now_tag(False)
+    assert not desktop.now_tag.isVisible()
+    desktop.set_now_tag(True)
+    assert desktop.now_tag.isVisible()
+    # Табличка у места персонажа и на экране.
+    assert desktop._screen_rect().contains(desktop.now_tag.geometry())
+    assert not desktop.now_tag.geometry().intersects(desktop.pet.geometry())
+    _ = milk
+
+
+def test_focus_end_asks_about_a_task_but_closes_a_habit(make_desktop):
+    desktop, tracker, clock = make_desktop()
+    task = tracker.add_from_text("report")
+    desktop.start_focus(task.key)
+    clock.now += timedelta(minutes=26)
+    desktop._check_pomodoro()
+    assert tracker.is_done(task.key) is False  # задачу за 25 минут не закрываем сами
+    assert desktop.bubble.text.startswith("25 min on report. Done? Tick it.")
+    assert desktop.now_tag.text.startswith("Break")
+
+
+def test_coming_back_to_the_computer_names_the_task(make_desktop):
+    desktop, tracker, _ = make_desktop()
+    tracker.add_from_text("report")
+    desktop._sync_now()
+    desktop.bubble.hide()
+    desktop.idle["seconds"] = 6 * 60
+    desktop._watch_away()
+    assert not desktop.bubble.isVisible()
+    desktop.idle["seconds"] = 2
+    desktop._watch_away()
+    assert desktop.bubble.text == "Back to: report"
+    desktop.bubble.hide()
+    desktop._watch_away()  # один раз за возвращение
+    assert not desktop.bubble.isVisible()
+
+
+def test_tell_claude_sends_the_text_and_shows_the_answer(make_desktop):
+    from clodick import agent
+
+    desktop, tracker, _ = make_desktop()
+    desktop.inline_jobs = True
+    calls = []
+
+    def fake(text, workdir):
+        calls.append((text, workdir.name))
+        tracker.add_from_text("call Misha")
+        return "Added 1 task."
+
+    desktop._env.ask_agent = fake
+    desktop.open_checklist()
+    checklist = desktop.checklist
+    checklist.ask_button.click()
+    assert "Tell Claude" in checklist.new_task.placeholderText()
+    assert not checklist.new_task_daily.isVisible()
+    checklist.new_task.setText("Misha: call me about the portal")
+    checklist._submit()
+    assert calls == [("Misha: call me about the portal", "agent")]
+    assert checklist.agent_label.text() == "Added 1 task." and checklist.agent_label.isVisible()
+    assert any(b.text() == "call Misha" for b in checklist.boxes.values())
+    assert len(tracker.open_tasks()) == 1  # сам текст задачей не стал
+
+    def broken(text, workdir):
+        raise agent.AgentError(agent.LOGIN_HINT)
+
+    desktop._env.ask_agent = broken
+    checklist.new_task.setText("again")
+    checklist._submit()
+    assert checklist.agent_label.text() == agent.LOGIN_HINT
+    checklist.ask_button.click()  # обратно: обычное добавление задачи
+    assert checklist.new_task.placeholderText().startswith("Task…")
+
+
+def test_row_buttons_show_only_under_the_mouse(make_desktop):
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QEnterEvent
+
+    desktop, tracker, _ = make_desktop()
+    task = tracker.add_from_text("report")
+    desktop.open_checklist()
+    checklist = desktop.checklist
+    button = checklist.remove_buttons[task.key]
+    row, box = checklist.boxes[task.key].parentWidget(), checklist.boxes[task.key]
+    assert not button.isVisible()
+    assert box.width() == row.width()  # название на всю ширину: под кнопки место не держим
+    point = QPointF(5, 5)
+    QApplication.sendEvent(row, QEnterEvent(point, point, point))
+    assert button.isVisible()
+    assert button.mapTo(row, QPoint(0, 0)).x() + button.width() <= row.width()
+    QApplication.sendEvent(row, QEvent(QEvent.Type.Leave))
+    assert not button.isVisible()
+    button.click()  # спрятанная кнопка всё равно работает из кода
+    assert tracker.open_tasks() == []
+
+
 def test_checklist_keeps_the_order_of_the_plan(make_desktop):
     desktop, tracker, _ = make_desktop()
     desktop.open_checklist()
     checklist = desktop.checklist
+
+    def top(key):
+        return checklist.boxes[key].parentWidget().y()
+
+    checklist.set_now(None)
     checklist.set_plan(["language", "sport"], "★ Plan 0/2")
     checklist.set_status(tracker.status(), None)
-    assert (
-        checklist.boxes["language"].parentWidget().y() < checklist.boxes["sport"].parentWidget().y()
-    )
+    assert top("language") < top("sport") < top("study")
+    # Текущее дело выше плана: его видно первым.
+    checklist.set_now("study", "Study")
+    checklist.set_status(tracker.status(), None)
+    assert top("study") < top("language") < top("sport")
 
 
 def test_percent_are_set_from_the_topic_menu(make_desktop):
