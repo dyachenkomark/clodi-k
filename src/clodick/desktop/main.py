@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from clodick import paths
 from clodick.config import Config
 from clodick.core.tracker import Tracker
+from clodick.desktop import autostart
 from clodick.desktop.controller import DesktopApp
 from clodick.storage.state import StateStore
 from clodick.system.ram import ram_percent
@@ -35,6 +36,11 @@ def run(config: Config, tracker: Tracker, state: StateStore) -> int:
         return 1
 
     sys.excepthook = _log_exception
+    try:
+        if autostart.migrate():
+            log.info("автозапуск: запись в Run заменена ярлыком в «Автозагрузке»")
+    except (OSError, ValueError):
+        log.exception("автозапуск: не удалось заменить запись в Run ярлыком")
     sync_factory = make_sync_factory(config)
     link = current_link(config, state)
     sync = sync_factory(link) if link is not None else None

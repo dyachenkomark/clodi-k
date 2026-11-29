@@ -1,6 +1,7 @@
 import dataclasses
 import random
 import re
+import sys
 from datetime import datetime
 
 import pytest
@@ -1018,6 +1019,27 @@ def test_autostart_command_points_at_the_gui_launcher():
 
     command = autostart.command()
     assert command.startswith('"') and ("clodick-gui.exe" in command or "gui_main" in command)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="ярлык Windows")
+def test_autostart_is_a_shortcut_in_the_startup_folder(monkeypatch, tmp_path):
+    from clodick.desktop import autostart
+
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    removed = []
+    monkeypatch.setattr(autostart, "_remove_run_entry", lambda: removed.append(1))
+    link = tmp_path / "Microsoft/Windows/Start Menu/Programs/Startup/cloDICK.lnk"
+    assert not autostart.is_enabled()
+    autostart.set_enabled(True)
+    assert link.is_file() and autostart.is_enabled()
+    autostart.set_enabled(False)
+    assert not link.exists() and not autostart.is_enabled()
+    assert len(removed) == 2  # старая запись в Run убирается в обоих случаях
+
+    monkeypatch.setattr(autostart, "_has_run_entry", lambda: True)
+    assert autostart.migrate() and link.is_file()
+    monkeypatch.setattr(autostart, "_has_run_entry", lambda: False)
+    assert not autostart.migrate()
 
 
 def test_removing_a_task_shrinks_the_checklist_and_keeps_it_above_the_pet(make_desktop):
