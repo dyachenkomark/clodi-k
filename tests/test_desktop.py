@@ -892,6 +892,14 @@ def test_plan_in_the_checklist_and_said_once_a_morning(make_desktop):
     assert desktop.bubble.text == "Today's plan is done!"
 
 
+def test_task_details_show_as_a_tooltip(make_desktop):
+    desktop, tracker, _ = make_desktop()
+    task = tracker.add_from_text("call bank")
+    tracker.set_details(task.key, "ask about the fee")
+    desktop.open_checklist()
+    assert desktop.checklist.boxes[task.key].toolTip() == "ask about the fee"
+
+
 def test_checklist_keeps_the_order_of_the_plan(make_desktop):
     desktop, tracker, _ = make_desktop()
     desktop.open_checklist()

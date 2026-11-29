@@ -37,6 +37,10 @@ Use it to know what the user is working on and to keep the list honest:
   and how long each topic with a share of time has had no marks. "No marks" is not proof of no
   work: a job can run without any tick here.
 - Add tasks the user asks for with add_task. Quick syntax works: "maga: report by fri 15:00".
+- Task titles are very short: 2-6 words, what to do, like "Ответить Борису", "Отчёт по сплитам".
+  No context, reasons, names of chats or conditions in the title: put those into note.
+  The note stays with the task as its details and shows up in today() and list_tasks().
+- Topics are created by the user only. Never create one; if no topic fits, add without topic.
 - Also add a task on your own, without being asked, when the conversation brings up something
   with real weight the user could forget: a meeting or event to prepare for (the task is the
   preparation, due before that date), a deadline, a promise to someone, a decision waiting on
@@ -125,13 +129,15 @@ class Desk:
         self._changed(f"{found.name}: {percent}% of time")
         return f"{found.name}: {percent}% of time."
 
-    def add_task(self, text: str, topic: str = "", daily: bool = False) -> str:
+    def add_task(self, text: str, topic: str = "", daily: bool = False, note: str = "") -> str:
         if topic and self._tracker.topic(topic) is None:
-            return f"No topic «{topic}». Topics: {self._topic_names()}. Use add_topic first."
+            return f"No topic «{topic}». Topics: {self._topic_names()}. Or add it without topic."
         try:
             task = self._tracker.add_from_text(text, daily, topic)
         except ValueError as exc:
             return f"Not added: {exc}."
+        if note.strip():
+            task = self._tracker.set_details(task.key, note)
         self._changed(f"Claude added «{task.title}»")
         return f"Added: {self._task_line(task, self._tracker.today())}"
 
@@ -182,14 +188,6 @@ class Desk:
             return f"«{item}» is a habit from the settings, it has no topic to change."
         self._changed(f"«{task.title}» moved to {task.project or 'no topic'}")
         return f"Moved «{task.title}» to {task.project or 'no topic'}."
-
-    def add_topic(self, name: str, daily: bool = False) -> str:
-        try:
-            topic = self._tracker.add_topic(name, daily or None)
-        except ValueError as exc:
-            return f"Not added: {exc}."
-        self._changed(f"New topic {topic.name}")
-        return f"Topic ready: {topic.name}{' (every day)' if topic.daily else ''}."
 
     # --- внутреннее ---
 
@@ -244,13 +242,16 @@ class Desk:
         info = self._describe(category, today)
         line = f"[{'x' if done else ' '}] {category.key} «{category.title}»"
         line += f" — {info}" if info else ""
+        if category.details:
+            line += f"\n      details: {category.details}"
         for note in notes:
             line += f"\n      note: {note.text}"
         return line
 
     def _task_line(self, task: Task, today: date) -> str:
         info = self._describe(task, today)
-        return f"{task.key} «{task.title}»" + (f" — {info}" if info else "")
+        line = f"{task.key} «{task.title}»" + (f" — {info}" if info else "")
+        return line + (f"\n      details: {task.note}" if task.note else "")
 
 
 def build_server(desk: Desk):
@@ -287,11 +288,12 @@ def build_server(desk: Desk):
         return desk.list_topics()
 
     @server.tool()
-    def add_task(text: str, topic: str = "", daily: bool = False) -> str:
-        """Add a task. text may carry a topic, deadline and time:
-        "maga: report by fri 15:00", "call bank tomorrow", "deploy in 3 days".
-        topic is used when the text names none. daily=True repeats it every day."""
-        return desk.add_task(text, topic, daily)
+    def add_task(text: str, topic: str = "", daily: bool = False, note: str = "") -> str:
+        """Add a task. text is a very short title (2-6 words) and may carry a topic,
+        deadline and time: "maga: report by fri 15:00", "call bank tomorrow".
+        topic is used when the text names none. daily=True repeats it every day.
+        note holds the details that stay with the task: who, why, links, conditions."""
+        return desk.add_task(text, topic, daily, note)
 
     @server.tool()
     def add_note(item: str, text: str) -> str:
@@ -314,11 +316,6 @@ def build_server(desk: Desk):
     def move_task(item: str, topic: str) -> str:
         """Move a task to another topic. Empty topic removes it from its topic."""
         return desk.move_task(item, topic)
-
-    @server.tool()
-    def add_topic(name: str, daily: bool = False) -> str:
-        """Create a topic (project). daily=True: tasks in it repeat every day."""
-        return desk.add_topic(name, daily)
 
     return server
 

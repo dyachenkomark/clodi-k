@@ -20,6 +20,8 @@ class Category:
     project: str = ""
     due: date | None = None
     time: str = ""
+    # Подробности задачи: название короткое, остальное здесь. Видны в подсказке.
+    details: str = ""
 
 
 TASK_PREFIX = "task:"

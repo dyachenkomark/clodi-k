@@ -73,12 +73,41 @@ def test_complete_and_reopen_leave_a_trace_for_the_pet(desk, repo):
     assert "was not marked" in d.reopen("fix login")
 
 
+def test_add_task_with_details_in_a_note(desk):
+    d, tracker = desk
+    added = d.add_task("maga: Ответить Борису", note="про порог 70% в Kamistad")
+    assert "«Ответить Борису» — Maga\n      details: про порог 70% в Kamistad" in added
+    item = next(i for i in tracker.status().items if i.category.title == "Ответить Борису")
+    assert item.category.details == "про порог 70% в Kamistad" and not item.notes
+    assert "details: про порог 70%" in d.today() and "details: про порог 70%" in d.list_tasks()
+    # Подробности не считаются работой в теме: это не отметка дня.
+    assert tracker.last_activity(0) == {}
+
+
+def test_prune_done_keeps_recent_and_open_tasks(desk, repo):
+    from datetime import timedelta
+
+    _, tracker = desk
+    old = tracker.add_from_text("old one")
+    fresh = tracker.add_from_text("fresh one")
+    still = tracker.add_from_text("still open")
+    real_clock = tracker._clock
+    tracker._clock = lambda: NOW - timedelta(days=8)
+    tracker.mark_done(old.key)
+    tracker._clock = real_clock
+    tracker.mark_done(fresh.key)
+    assert tracker.prune_done(7) == 1
+    ids = {t.id for t in repo.tasks()}
+    assert old.id not in ids and {fresh.id, still.id} <= ids
+    assert repo.completions_between(NOW.date() - timedelta(days=9), NOW.date())  # история цела
+
+
 def test_move_task_and_topics(desk):
     d, tracker = desk
     tracker.add_from_text("report", topic="Maga")
     assert d.move_task("report", "turkov") == "Moved «report» to Turkov."
     assert "is a habit" in d.move_task("sport", "Maga")
-    assert d.add_topic("Daily") == "Topic ready: Daily (every day)."
+    tracker.add_topic("Daily")
     assert "- Daily (every day), short names: daily" in d.list_topics()
 
 
@@ -88,7 +117,7 @@ def test_server_exposes_the_tools(desk):
     tools = {t.name for t in asyncio.run(server.list_tools())}
     assert tools == {
         "today", "list_tasks", "list_topics", "add_task", "add_note",
-        "complete", "reopen", "move_task", "add_topic", "plan", "set_percent",
+        "complete", "reopen", "move_task", "plan", "set_percent",
     }  # fmt: skip
     result = asyncio.run(server.call_tool("add_task", {"text": "maga: slides by fri"}))
     assert "«slides» — Maga, due Fri 02 Oct" in result.content[0].text

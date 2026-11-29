@@ -43,6 +43,7 @@ def _category(task: Task) -> Category:
         project=task.project,
         due=task.due,
         time=task.time,
+        details=task.note,
     )
 
 
@@ -263,6 +264,24 @@ class Tracker:
         if task is not None and not task.daily:
             return task.done
         return key in self._repo.completions_for(self.today())
+
+    def set_details(self, key: str, text: str) -> Task:
+        """Подробности задачи: остаются при ней, в отличие от заметок дня."""
+        _, task = self._find(key)
+        if task is None:
+            raise KeyError(f"«{key}» is a habit from the settings, it has no details")
+        return self._repo.save_task(replace(task, note=" ".join(text.split())))
+
+    def prune_done(self, days: int) -> int:
+        """Удалить разовые задачи, закрытые больше days дней назад. Отметки в Log остаются."""
+        today = self.today()
+        removed = 0
+        for task in self._repo.tasks():
+            if task.daily or not task.done or task.done_at is None:
+                continue
+            if (today - self._day_of(task.done_at)).days > days:
+                removed += self._repo.remove_task(task.id)
+        return removed
 
     def remove_task(self, key: str) -> bool:
         tid = task_id(key)

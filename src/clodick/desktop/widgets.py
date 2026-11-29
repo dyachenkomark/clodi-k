@@ -906,6 +906,7 @@ class ChecklistPopup(QWidget):
                 i.category.key,
                 i.category.title,
                 i.category.project,
+                i.category.details,
                 meta_text(i.category, status.day),
                 section,
                 *(n.id for n in i.notes),
@@ -1031,6 +1032,7 @@ class ChecklistPopup(QWidget):
         line.setContentsMargins(0, 0, 0, 0)
         column.addLayout(line)
         box = TaskBox(item.category.title, self._theme)
+        box.setToolTip(item.category.details)
         box.setCursor(Qt.CursorShape.PointingHandCursor)
         box.toggled.connect(lambda checked, key=key: self.toggled.emit(key, checked))
         line.addWidget(box, 1)

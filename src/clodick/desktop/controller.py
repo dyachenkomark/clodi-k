@@ -83,6 +83,8 @@ HOP = (1, 2, 3, 3, 2, 1, 0)
 HOP_FRAME_MS = 40
 # Ночью, с NIGHT_FROM до NIGHT_TO часов, енот сонный.
 NIGHT_FROM, NIGHT_TO = 23, 6
+# Сделанные разовые задачи убираются через столько дней: в истории (Log) они остаются.
+KEEP_DONE_DAYS = 7
 # В какой день план уже показан утром.
 PLAN_SHOWN = "plan_shown_day"
 # Разминка: после часа за компьютером — встать и подвигаться. Пять минут без мыши
@@ -181,6 +183,7 @@ class DesktopApp(QObject):
         self._clock = clock
         self._cursor = cursor
         self._read_idle = idle_reader
+        self._pruned_on = None
         # С какого момента человек сидит за компьютером без перерыва.
         self._sitting_since = clock()
         # Фоновая синхронизация с Google Таблицей (sync.worker.SheetSync) или None.
@@ -1027,6 +1030,7 @@ class DesktopApp(QObject):
         self.say("Nice to meet you! Click me whenever you need today's list.", 8)
 
     def _check_reminders(self) -> None:
+        self._prune_done()
         self._check_move()
         due = self._reminder_clock.check(self._clock())
         if self.pomodoro.phase is Phase.FOCUS:
@@ -1042,6 +1046,17 @@ class DesktopApp(QObject):
         if text:
             log.info("напоминание: %s", text)
             self.say(text)
+
+    def _prune_done(self) -> None:
+        """Раз в день убрать давно сделанные задачи: и из кэша, и из таблицы."""
+        today = self._tracker.today()
+        if self._pruned_on == today:
+            return
+        self._pruned_on = today
+        removed = self._tracker.prune_done(KEEP_DONE_DAYS)
+        if removed:
+            log.info("убрано сделанных задач старше %s дней: %s", KEEP_DONE_DAYS, removed)
+            self._data_changed()
 
     def _check_morning_plan(self) -> None:
         """Новый день: енот мог работать всю ночь, поэтому план показываем не только при запуске."""
