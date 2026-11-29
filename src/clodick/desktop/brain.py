@@ -1,7 +1,8 @@
 """Поведение персонажа: сидит, спит, машет, гуляет, чем-то занят. Без Qt, чтобы легко тестировать.
 
-Экран для персонажа — пол, на который смотрят сверху под углом. Координаты x, y — левый
-верхний угол кадра персонажа на экране, в логических пикселях.
+Координаты x, y — левый верхний угол кадра персонажа на экране, в логических пикселях.
+Гуляет он только по своей строке: влево и вправо от места, где сидит. Вверх, в середину
+экрана, не ходит: там он закрывает работу. Исключение — лазание по правому краю.
 """
 
 from __future__ import annotations
@@ -174,7 +175,7 @@ class Brain:
 
         Возвращает False, если бежать некуда: точка за краем экрана совпала с текущей.
         """
-        x, y = self.area.clamp(x, y)
+        x, y = self.area.clamp(x, self.y)  # только вбок, по своей строке
         if (x, y) == (self.x, self.y):
             return False
         self._outside = True
@@ -187,11 +188,11 @@ class Brain:
         """Подойти посмотреть на точку, остановившись в stop пикселях от неё."""
         if self.mode not in (Mode.SIT, Mode.ACT) or not self.walks:
             return False
-        distance = math.dist((self.x, self.y), (x, y))
+        distance = abs(x - self.x)  # подходит только вбок: вверх, к середине экрана, не идёт
         if distance <= stop + self.speed:
             return False
         k = (distance - stop) / distance
-        tx, ty = self.area.clamp(self.x + (x - self.x) * k, self.y + (y - self.y) * k)
+        tx, ty = self.area.clamp(self.x + (x - self.x) * k, self.y)
         if math.dist((tx, ty), self.home) > self.roam:
             return False
         self._outside = True
@@ -202,14 +203,12 @@ class Brain:
         """Убежать подальше от точки, например от двойного клика. Потом вернётся на место."""
         if self.mode is Mode.CLIMB:
             return False
-        cx, cy = self.x + width / 2, self.y + width / 2
-        dx, dy = cx - from_x, cy - from_y
-        length = math.hypot(dx, dy) or 1.0
-        if length < 1.5:
-            dx, dy, length = self.rng.choice((-1.0, 1.0)), 0.0, 1.0
+        dx = self.x + width / 2 - from_x
+        side = self.rng.choice((-1.0, 1.0)) if abs(dx) < 1.5 else math.copysign(1.0, dx)
         distance = width * FLEE_DISTANCE
-        dx, dy = dx / length * distance, dy / length * distance
-        return self.dodge(self.x + dx, self.y + dy) or self.dodge(self.x - dx, self.y - dy)
+        return self.dodge(self.x + side * distance, from_y) or self.dodge(
+            self.x - side * distance, from_y
+        )
 
     def climb(self) -> bool:
         """Пойти к правому краю экрана и полезть по нему вверх, как по дереву."""
@@ -329,20 +328,18 @@ class Brain:
 
     def _zoomies_point(self) -> tuple[float, float]:
         hx, hy = self.home
-        angle = self.rng.uniform(0, 2 * math.pi)
         distance = self.rng.uniform(ZOOMIES_RADIUS / 3, ZOOMIES_RADIUS)
-        return self.area.clamp(hx + distance * math.cos(angle), hy + distance * math.sin(angle))
+        return self.area.clamp(hx + self.rng.choice((-1.0, 1.0)) * distance, hy)
 
     def _pick_walk_target(self) -> tuple[float, float] | None:
-        """Случайная точка в пределах roam от дома, не ближе трёх секунд ходьбы."""
+        """Случайная точка слева или справа от дома: в пределах roam, не ближе трёх секунд."""
         min_distance = self.speed * 3
         if self.roam < min_distance:
             return None
         hx, hy = self.home
         for _ in range(12):
-            angle = self.rng.uniform(0, 2 * math.pi)
             distance = self.rng.uniform(min_distance, self.roam)
-            x, y = self.area.clamp(hx + distance * math.cos(angle), hy + distance * math.sin(angle))
+            x, y = self.area.clamp(hx + self.rng.choice((-1.0, 1.0)) * distance, hy)
             if math.dist((x, y), self.home) >= min_distance:
                 return x, y
         return None

@@ -77,14 +77,30 @@ def test_walk_out_within_roam_and_come_back():
     assert brain.facing == DOWN
 
 
-def test_walks_in_both_axes():
-    ys = set()
+def test_walks_only_along_its_row_never_up_the_screen():
+    xs, ys = set(), set()
     for seed in range(20):
         brain = Brain((500.0, 400.0), AREA, speed=40.0, roam=300.0, rng=random.Random(seed))
+        brain.actions = {"zoomies": ACTIONS["zoomies"]}
         for _ in range(3000):
             brain.tick(0.1)
+            xs.add(round(brain.x))
             ys.add(round(brain.y))
-    assert len(ys) > 50
+    assert ys == {400}
+    assert len(xs) > 50 and min(xs) < 400 and max(xs) > 600
+
+
+def test_approach_and_flee_stay_on_the_row():
+    brain = make_brain()
+    assert brain.approach(800.0, 100.0, stop=60.0)  # курсор выше и правее
+    run_until(brain, lambda b: b.mode is Mode.SIT)
+    assert (brain.x, brain.y) == (740.0, 400.0)
+    assert not make_brain().approach(520.0, 50.0, stop=60.0)  # прямо над ним: не идёт
+
+    fled = make_brain()
+    assert fled.flee(532.0, 300.0, width=64.0)  # кликнули сверху: убегает вбок
+    run_until(fled, lambda b: b.mode is Mode.SIT)
+    assert fled.y == 400.0 and abs(fled.x - 500.0) == 64.0 * 4
 
 
 @pytest.mark.parametrize(
