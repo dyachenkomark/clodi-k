@@ -493,8 +493,8 @@ def test_sleeping_server_check_shows_waiting_and_save_still_keeps_it(setup_world
     assert keys["llm"] == "secret"
     assert desktop._llm is not None
 
-    desktop.plan_my_day()
-    assert desktop.bubble.text.startswith("I couldn't reach the model")
+    desktop.plan_my_day()  # модель недоступна: короткая строка из кода
+    assert desktop.bubble.text == "Now: Sport. 2 more today."
 
 
 def test_plan_my_day_says_it_waits_for_a_sleeping_model(setup_world):
@@ -510,17 +510,22 @@ def test_plan_my_day_says_it_waits_for_a_sleeping_model(setup_world):
 
 def test_plan_my_day_uses_the_model_and_falls_back(setup_world):
     desktop, _, _, _, _ = setup_world
-    desktop.plan_my_day()
-    assert "Connect an AI model" in desktop.bubble.text
+    desktop.plan_my_day()  # без модели: одна строка из кода
+    assert desktop.bubble.text == "Now: Sport. 2 more today."
 
     desktop._llm = FakeLLM(llm.LLMSettings("http://box/v1", "gemma"))
-    desktop.plan_my_day()
+    desktop.plan_my_day()  # из меню: короткая фраза модели
     assert desktop.bubble.text == "Start with the overdue login fix, then the report."
 
-    FakeLLM.fail = True
+    calls = []
+    desktop._llm.chat = lambda *a, **k: calls.append(1) or "x"
     desktop.bubble.hide()
-    desktop._greet()  # утром без модели: обычное приветствие из кода
-    assert desktop.bubble.text.startswith("Hi! Today:")
+    desktop._greet()  # сам клодик модель не зовёт: строка из кода, без списка дел
+    assert desktop.bubble.text == "Now: Sport. 2 more today." and not calls
+
+    desktop._llm.chat = lambda *a, **k: "Очень длинный пересказ всего дня. " * 10
+    desktop.plan_my_day()  # модель разговорилась: вместо простыни строка из кода
+    assert desktop.bubble.text == "Now: Sport. 2 more today."
 
 
 def test_saved_settings_come_back_after_restart(setup_world, qapp, config, repo):

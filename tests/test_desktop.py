@@ -109,7 +109,7 @@ def test_reminder_shows_pending(make_desktop):
     clock.now = datetime(2026, 9, 26, 10, 0, 30)
     desktop.check_reminders_now()
     assert desktop.bubble.isVisible()
-    assert desktop.bubble.text == "Hey! Still to do: Study, Language."
+    assert desktop.bubble.text == "Now: Study. 1 more today."
 
 
 def test_reminders_can_be_turned_off(make_desktop):
@@ -449,7 +449,7 @@ def test_pomodoro_focus_marks_task_and_starts_break(make_desktop):
 
     clock.now = datetime(2026, 9, 26, 10, 0, 30)
     desktop.check_reminders_now()
-    assert desktop.bubble.text != "Hey! Still to do: Sport, Study, Language."
+    assert not desktop.bubble.text.startswith("Now:")  # в фокусе не напоминает
 
     clock.now = datetime(2026, 9, 26, 9, 25)
     desktop._check_pomodoro()
@@ -875,7 +875,7 @@ def test_plan_in_the_checklist_and_said_once_a_morning(make_desktop):
     tracker.update_topic("Maga", percent=30)
     desktop.bubble.hide()
     desktop.check_reminders_now()
-    assert desktop.bubble.isVisible() and desktop.bubble.text.startswith("Plan 0/1. Left: report")
+    assert desktop.bubble.isVisible() and desktop.bubble.text == "Now: report. 4 more today."
     desktop.bubble.hide()
     desktop.check_reminders_now()
     assert not desktop.bubble.isVisible()  # второй раз за день не повторяет

@@ -12,7 +12,6 @@
 
 from __future__ import annotations
 
-import textwrap
 from dataclasses import asdict, dataclass, replace
 
 from clodick.core.models import Category
@@ -24,7 +23,6 @@ MAX_DEADLINES = 2
 # Долг копится не дольше недели: дальше он равен недельной норме.
 MAX_IDLE_DAYS = 7
 PLAN_KEY = "day_plan"
-TITLE_LENGTH = 60
 
 
 @dataclass(frozen=True)
@@ -153,21 +151,6 @@ def todays_plan(tracker: Tracker, state: StateStore) -> list[PlanItem]:
                 continue
         result.append(replace(item, done=done))
     return result
-
-
-def _short(title: str) -> str:
-    return textwrap.shorten(title, TITLE_LENGTH, placeholder="…")
-
-
-def plan_text(items: list[PlanItem]) -> str:
-    """План словами, без модели."""
-    if not items:
-        return ""
-    left = [i for i in items if not i.done]
-    if not left:
-        return "Today's plan is done!"
-    listed = "; ".join(f"{_short(i.title)} ({i.why})" for i in left)
-    return f"Plan {len(items) - len(left)}/{len(items)}. Left: {listed}."
 
 
 def plan_line(items: list[PlanItem]) -> str:

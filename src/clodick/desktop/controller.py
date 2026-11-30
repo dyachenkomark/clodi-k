@@ -24,9 +24,7 @@ from clodick.core.pomodoro import Event, Phase, Pomodoro
 from clodick.core.reminders import (
     DONE_TEXT,
     ReminderClock,
-    greeting_text,
     parse_times,
-    reminder_text,
     timed_text,
 )
 from clodick.core.tracker import Tracker
@@ -83,6 +81,8 @@ HOP = (1, 2, 3, 3, 2, 1, 0)
 HOP_FRAME_MS = 40
 # Ночью, с NIGHT_FROM до NIGHT_TO часов, енот сонный.
 NIGHT_FROM, NIGHT_TO = 23, 6
+# Длиннее этого вслух не говорим: длинный пузырь никто не читает.
+MAX_SPOKEN = 140
 # Сделанные разовые задачи убираются через столько дней: в истории (Log) они остаются.
 KEEP_DONE_DAYS = 7
 # В какой день план уже показан утром.
@@ -795,13 +795,18 @@ class DesktopApp(QObject):
     def _greet(self) -> None:
         if not self._reminders_on or self.pomodoro.phase is Phase.FOCUS:
             return
-        if self._llm is not None or plan.enabled(self._tracker):
-            self._state.set(PLAN_SHOWN, self._tracker.today().isoformat())
-            self.plan_my_day(quiet=True)
-            return
-        text = greeting_text(self._tracker.status())
-        if text:
-            self.say(text, seconds=8)
+        self._state.set(PLAN_SHOWN, self._tracker.today().isoformat())
+        self.plan_my_day(quiet=True)
+
+    def _day_line(self) -> str | None:
+        """Одна строка о дне: что делать сейчас и сколько ещё осталось. Списков не читают."""
+        self._sync_now()
+        title = self._now_title()
+        if title is None:
+            return None
+        status = self._tracker.status()
+        rest = status.total - status.done_count - 1
+        return f"Now: {title}." + (f" {rest} more today." if rest > 0 else "")
 
     # --- модель для анализа ---
 
@@ -812,41 +817,41 @@ class DesktopApp(QObject):
         return self._env.llm_client(settings, self._env.load_key())
 
     def plan_my_day(self, quiet: bool = False) -> None:
-        """План на день: выбирает код, модель пересказывает. Без модели — текст из кода."""
-        items = self._show_plan()
-        written = plan.plan_text(items)
-        if self._llm is None:
-            if written:
-                self.say(written, seconds=max(10, min(30, len(written) / 12)))
-            else:
-                self.say("Connect an AI model in Setup and I'll plan your day.", 6, wave=False)
+        """Что делать сейчас, одной строкой. Сам клодик говорит строку из кода.
+
+        Из меню — фраза от модели, если она подключена, но тоже короткая: длинную
+        заменяем строкой из кода.
+        """
+        line = self._day_line()
+        if quiet or self._llm is None:
+            if line:
+                self.say(line, seconds=8)
+            elif not quiet:
+                self.say("Nothing queued for today.", 5, wave=False)
             return
         status, tasks = self._tracker.status(), self._tracker.open_tasks()
-        facts = plan.facts(items)
+        facts = plan.facts(self._show_plan())
         now_text = self._clock().strftime("%A %d %B %Y, %H:%M")
         client = self._llm
         told = []
 
         def waiting(seconds: int) -> None:
             """Сервер спит: сказать один раз, что будим, а не молчать минутами."""
-            if not quiet and not told:
+            if not told:
                 told.append(seconds)
                 self._on_ui(lambda: self.say("The model is waking up, give me a minute…", 8))
 
         def done(text, error) -> None:
             if error is not None:
                 log.warning("модель не ответила: %s", error)
-                fallback = written or (greeting_text(status) if quiet else None)
-                if fallback:
-                    self.say(fallback, seconds=max(8, min(30, len(fallback) / 12)))
-                elif not quiet:
-                    self.say(f"I couldn't reach the model: {error}", 8, wave=False)
-                return
+            if error is not None or not text or len(text) > MAX_SPOKEN:
+                text = line
             if text:
-                self.say(text, seconds=max(10, min(30, len(text) / 12)))
+                self.say(text, seconds=max(8, min(20, len(text) / 10)))
+            elif error is not None:
+                self.say(f"I couldn't reach the model: {error}", 8, wave=False)
 
-        if not quiet:
-            self.say("Let me think…", 4, wave=False)
+        self.say("Let me think…", 4, wave=False)
         self._background(
             lambda: llm.plan_day(client, status, tasks, now_text, waiting, facts), done
         )
@@ -1176,10 +1181,10 @@ class DesktopApp(QObject):
             return
         if not due:
             return
-        text = reminder_text(self._tracker.status())
+        text = self._day_line()
         if text:
             log.info("напоминание: %s", text)
-            self.say(text)
+            self.say(text, seconds=8)
 
     def _prune_done(self) -> None:
         """Раз в день убрать давно сделанные задачи: и из кэша, и из таблицы."""

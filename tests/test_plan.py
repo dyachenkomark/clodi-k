@@ -123,7 +123,6 @@ def test_plan_stays_the_same_all_day_and_changes_the_next_day(world):
     world.tracker.add_from_text("urgent today", topic="Maga")
     first, second = world.plan()
     assert first.done and not second.done and first.key == portal.key
-    assert plan.plan_text([first, second]).startswith("Plan 1/2. Left: report (")
 
     world.now = NOW + timedelta(days=1)
     assert world.plan()[0].title == "urgent"
@@ -135,15 +134,14 @@ def test_deleted_task_leaves_the_plan(world):
     assert world.plan()
     world.tracker.remove_task(task.key)
     assert world.plan() == []
-    assert plan.plan_text([]) == ""
 
 
-def test_all_done_text(world):
+def test_plan_item_is_marked_done(world):
     world.norm("Turkov", 40)
     task = world.tracker.add_from_text("portal", topic="Turkov")
     world.plan()
     world.tracker.mark_done(task.key)
-    assert plan.plan_text(world.plan()) == "Today's plan is done!"
+    assert [i.done for i in world.plan()] == [True]
 
 
 def test_config_habit_can_name_its_topic(tmp_path):

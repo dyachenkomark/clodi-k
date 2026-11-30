@@ -237,12 +237,11 @@ PLAN_SYSTEM = (
     "You are a small friendly desktop pet and personal assistant. "
     "Never introduce yourself and never say your name. "
     "Reply in the language the task titles are written in. "
-    "Give a short plan for today: 2-4 sentences, no lists, no markdown. "
-    "If the facts hold a section 'Plan for today', retell only that plan in its order, "
-    "skip what is done and say what is left; if a topic has no marks for days, say that "
-    "'no marks' does not prove no work was done. "
-    "Otherwise mention overdue items first, then today's deadlines, then one thing from the "
-    "next days if it needs a start. Be warm and concrete. Never invent tasks or dates."
+    "Answer with ONE sentence of at most 20 words: what to do first today and, only if it "
+    "matters, the one thing after it. No greeting, no list of everything, no markdown. "
+    "If the facts hold a section 'Plan for today', pick from it in its order and skip what "
+    "is done. Otherwise overdue items come first, then today's deadlines. "
+    "Never invent tasks or dates."
 )
 
 
@@ -293,4 +292,4 @@ def plan_day(
     on_wait=None,
     plan: list[str] | None = None,
 ) -> str:
-    return client.chat(PLAN_SYSTEM, day_context(status, open_tasks, now_text, plan), 220, on_wait)
+    return client.chat(PLAN_SYSTEM, day_context(status, open_tasks, now_text, plan), 80, on_wait)
