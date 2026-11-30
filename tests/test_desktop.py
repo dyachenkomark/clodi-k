@@ -1197,18 +1197,16 @@ def test_removing_a_task_shrinks_the_checklist_and_keeps_it_above_the_pet(make_d
     assert heights == sorted(heights, reverse=True) and len(set(heights)) == 4
 
 
-def test_dino_is_smooth_and_stands_on_the_same_floor(make_desktop):
+def test_dino_stands_on_the_same_floor_as_the_raccoon(make_desktop):
     desktop, _, _ = make_desktop()
     assert "dino" in desktop.characters
     feet = desktop.pet.geometry().bottom()
     desktop.set_character("dino")
     assert desktop.character.id == "dino"
-    # 28 клеток при масштабе окна: кадр гладкий, но размер считается как у пиксель-арта.
-    assert desktop._pet_size() == QSize(28 * desktop._scale, 28 * desktop._scale)
+    assert desktop._pet_size() == QSize(32 * desktop._scale, 30 * desktop._scale)
     assert desktop.pet.geometry().bottom() == feet  # выше енота, а стоит на том же полу
     assert desktop.pet.belly_text is None  # пуза для цифр нет
-    shadow = desktop._book.feet("sit", 0)
-    assert shadow is not None and shadow[0] >= 0 and shadow[0] + shadow[1] <= 28
-    for name in ("sit", "sleep", "wave", "walk", "look"):
-        frame = desktop._book.character_frame(name, 0)
-        assert frame.deviceIndependentSize().toSize() == desktop._pet_size()
+    assert desktop._book.feet("sit", 0) is not None  # тень под лапами рисуется
+    # Действия, для которых у динозавра нет кадров, он не выбирает.
+    assert {"tailwag", "dance", "sing"} <= set(desktop.brain.actions)
+    assert "climb" not in desktop.brain.actions and "read" not in desktop.brain.actions

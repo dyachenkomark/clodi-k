@@ -114,20 +114,15 @@ def test_builtin_penguin_slides_instead_of_walking():
     assert penguin.belly is not None
 
 
-def test_builtin_dino_is_a_smooth_picture():
+def test_builtin_dino_is_valid_pixel_art():
     dino = load_character(builtin_dir() / "dino")
-    assert dino.detail == 6 and (dino.width, dino.height) == (168, 168)
-    assert dino.cells == (28, 28)  # на экране как обычный арт 28×28
+    assert (dino.width, dino.height) == (32, 30)
     assert dino.belly is None
-    for name in (*REQUIRED_ANIMATIONS, "look", "eat", "dance", "sing"):
-        animation = dino.animations[name]
-        assert animation.sheet.is_file() and animation.frame_count >= 2
-
-
-def test_detail_is_validated(tmp_path):
-    ok = load_character(minimal_pack(tmp_path / "ok"))
-    assert ok.detail == 1 and ok.cells == (2, 3)
-    with pytest.raises(CharacterError, match="делиться на detail"):
-        load_character(minimal_pack(tmp_path / "odd", extra="detail = 2"))
-    with pytest.raises(CharacterError, match="от 1 до 8"):
-        load_character(minimal_pack(tmp_path / "big", extra="detail = 40"))
+    for name in (*REQUIRED_ANIMATIONS, "look", "eat", "dance", "sing", "tailwag"):
+        assert dino.animations[name].frame_count >= 2
+    sit, blink = dino.animations["sit"].frames
+    assert sit != blink
+    left, right = dino.animations["look"].frames
+    assert right == tuple(row[::-1] for row in left)  # вправо — то же, отражённое
+    # Стоит на нижней строке кадра: под ногами контур.
+    assert "K" in sit[-1] and set(sit[0]) == {"."}

@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QImage, QPixmap, QTransform
 
 from clodick.characters import Character, CharacterError
@@ -43,7 +42,6 @@ class SpriteBook:
         self._character_palette = character.palette_for(theme)
         self._house_palette = house_palette
         self._physical = max(1, round(scale * device_pixel_ratio))
-        self._dpr = device_pixel_ratio
         self._cache: dict[tuple, QPixmap] = {}
         self._feet: dict[tuple, tuple[int, int] | None] = {}
         self._sheets: dict[str, QImage] = {}
@@ -74,18 +72,13 @@ class SpriteBook:
             image = self._frame_image(mode, index)
             if facing < 0:
                 image = image.transformed(QTransform().scale(-1, 1))
-            detail = self.character.detail
             columns = [
                 x
                 for x in range(image.width())
-                for y in range(max(0, image.height() - 3 * detail), image.height())
+                for y in range(max(0, image.height() - 3), image.height())
                 if image.pixelColor(x, y).alpha() > 0
             ]
-            if columns:
-                left, right = min(columns) // detail, max(columns) // detail
-                self._feet[key] = (left, right - left + 1)
-            else:
-                self._feet[key] = None
+            self._feet[key] = (min(columns), max(columns) - min(columns) + 1) if columns else None
         return self._feet[key]
 
     def house(self) -> QPixmap:
@@ -133,19 +126,6 @@ class SpriteBook:
         return self._sheets[sheet_key].copy(index * w, 0, w, h)
 
     def _scaled(self, image: QImage) -> QPixmap:
-        detail = self.character.detail
-        if detail > 1:
-            # Гладкая картинка: сразу в физические пиксели экрана, со сглаживанием.
-            ratio = self.scale * self._dpr / detail
-            smooth = image.scaled(
-                max(1, round(image.width() * ratio)),
-                max(1, round(image.height() * ratio)),
-                Qt.AspectRatioMode.IgnoreAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            pixmap = QPixmap.fromImage(smooth)
-            pixmap.setDevicePixelRatio(self._dpr)
-            return pixmap
         big = image.scaled(image.width() * self._physical, image.height() * self._physical)
         pixmap = QPixmap.fromImage(big)
         pixmap.setDevicePixelRatio(self._physical / self.scale)

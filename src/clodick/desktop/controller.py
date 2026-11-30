@@ -480,7 +480,7 @@ class DesktopApp(QObject):
         character = self._pick_character(character_id)
         self._state.set("character", character.id)
         # Лапы остаются на том же уровне, даже если новый персонаж выше или ниже.
-        dy = (self.character.cells[1] - character.cells[1]) * self._scale
+        dy = (self.character.height - character.height) * self._scale
         self.character = character
         self._book = self._make_book(character)
         self.brain.actions = self._available_actions()
@@ -1527,8 +1527,7 @@ class DesktopApp(QObject):
             self._place_bubble()
 
     def _pet_size(self) -> QSize:
-        width, height = self.character.cells
-        return QSize(width * self._scale, height * self._scale)
+        return QSize(self.character.width * self._scale, self.character.height * self._scale)
 
     def _area(self) -> Area:
         """Пол для персонажа: рабочая область экрана без панели задач. Тень тоже влезает."""
@@ -1554,7 +1553,7 @@ class DesktopApp(QObject):
         if not saved and (house := self._state.get("house_pos")):
             saved = [
                 house[0] + YARD_X * self._scale,
-                house[1] + (GROUND_ROW + 1 - self.character.cells[1]) * self._scale,
+                house[1] + (GROUND_ROW + 1 - self.character.height) * self._scale,
             ]
         if saved:
             point = QPoint(int(saved[0]), int(saved[1]))
