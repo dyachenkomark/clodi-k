@@ -54,6 +54,14 @@ class Character:
     # Где пузо в кадрах sit, sleep и wave: x, y, ширина, высота в пикселях арта.
     # Там пишется загрузка RAM. Нет пуза — нет надписи.
     belly: tuple[int, int, int, int] | None = None
+    # Во сколько раз кадр подробнее обычного пиксель-арта: на экране он во столько же
+    # раз меньше своего размера в пикселях. 1 — пиксель-арт, больше — гладкая картинка.
+    detail: int = 1
+
+    @property
+    def cells(self) -> tuple[int, int]:
+        """Размер на экране в пикселях арта обычного персонажа: ширина и высота."""
+        return self.width // self.detail, self.height // self.detail
 
     def palette_for(self, theme: str) -> dict[str, str | None]:
         """Палитра с учётом варианта под тему, если он есть."""
@@ -81,8 +89,14 @@ def load_character(folder: Path) -> Character:
     if not (isinstance(size, list) and len(size) == 2 and all(isinstance(v, int) for v in size)):
         raise CharacterError(f"{where}: size должен быть [ширина, высота]")
     width, height = size
-    if not (1 <= width <= 128 and 1 <= height <= 128):
-        raise CharacterError(f"{where}: размер кадра от 1 до 128 пикселей")
+    detail = raw.get("detail", 1)
+    if not isinstance(detail, int) or not 1 <= detail <= 8:
+        raise CharacterError(f"{where}: detail — целое от 1 до 8")
+    limit = 128 * detail
+    if not (1 <= width <= limit and 1 <= height <= limit):
+        raise CharacterError(f"{where}: размер кадра от 1 до {limit} пикселей")
+    if width % detail or height % detail:
+        raise CharacterError(f"{where}: размер кадра должен делиться на detail ({detail})")
 
     palette = {".": None, **_parse_palette(raw.get("palette", {}), f"{where}, palette")}
     variants = {
@@ -131,6 +145,7 @@ def load_character(folder: Path) -> Character:
         description=str(raw.get("description", "")),
         path=folder,
         belly=belly,
+        detail=detail,
     )
 
 

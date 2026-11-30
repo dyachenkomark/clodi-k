@@ -16,9 +16,18 @@ FACTS = (
     "A group of raccoons is called a gaze. Gaze upon my greatness.",
     "Raccoon paws have more nerve endings than your fingers. Just saying.",
     "Raccoons can open jars. I can open your to-do list.",
-)
-JOKES = (
     "I'm not a trash panda. I'm a desktop panda.",
+)
+DINO_FACTS = (
+    "T. rex arms were too short to reach its mouth. I delegate.",
+    "Dinosaurs ruled for over 150 million years. You can rule this afternoon.",
+    "I'm 66 million years late, but right on time for your deadline.",
+    "Tiny arms, big plans.",
+    "Rawr means 'you can do it' in dinosaur.",
+)
+# Фразы про себя: у каждого зверя свои. У остальных персонажей таких фраз нет.
+CHARACTER_FACTS = {"raccoon": FACTS, "raccoon_classic": FACTS, "dino": DINO_FACTS}
+JOKES = (
     "Commit early, snack often.",
     "Your screen is my favourite floor.",
     "If you need me, I'll be right here. Always. Watching.",
@@ -32,9 +41,15 @@ CHEERS = (
 )
 
 
-def idle_line(now: datetime, status: DayStatus, focus_today: int, rng: random.Random) -> str:
+def idle_line(
+    now: datetime,
+    status: DayStatus,
+    focus_today: int,
+    rng: random.Random,
+    character: str = "raccoon",
+) -> str:
     """Случайная реплика. Фразы про время и прогресс выпадают чаще общих."""
-    general = [*FACTS, *JOKES, *CHEERS]
+    general = [*CHARACTER_FACTS.get(character, ()), *JOKES, *CHEERS]
     special: list[str] = []
     hour = now.hour
     if 6 <= hour < 11:

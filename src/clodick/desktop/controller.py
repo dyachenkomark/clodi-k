@@ -96,7 +96,7 @@ BACK_SECONDS = 10
 MOVE_LINES = (
     "An hour at the desk. Time to stand up and stretch!",
     "Stand up, roll your shoulders, walk around for a minute.",
-    "Raccoon break! Get up and move a little.",
+    "Move break! Get up and walk a little.",
     "Your back says hi. Stand up for a couple of minutes?",
     "Time to move: stand up, stretch, drink some water.",
 )
@@ -480,7 +480,7 @@ class DesktopApp(QObject):
         character = self._pick_character(character_id)
         self._state.set("character", character.id)
         # Лапы остаются на том же уровне, даже если новый персонаж выше или ниже.
-        dy = (self.character.height - character.height) * self._scale
+        dy = (self.character.cells[1] - character.cells[1]) * self._scale
         self.character = character
         self._book = self._make_book(character)
         self.brain.actions = self._available_actions()
@@ -1303,7 +1303,13 @@ class DesktopApp(QObject):
             self._next_chat = now + self._chat_delay()
             if self.brain.mode is not Mode.SLEEP:
                 status = self._tracker.status()
-                line = idle_line(self._clock(), status, self._tracker.focus_count(), self._rng)
+                line = idle_line(
+                    self._clock(),
+                    status,
+                    self._tracker.focus_count(),
+                    self._rng,
+                    self.character.id,
+                )
                 self.chat(line, 7)
 
     def _chat_delay(self) -> float:
@@ -1521,7 +1527,8 @@ class DesktopApp(QObject):
             self._place_bubble()
 
     def _pet_size(self) -> QSize:
-        return QSize(self.character.width * self._scale, self.character.height * self._scale)
+        width, height = self.character.cells
+        return QSize(width * self._scale, height * self._scale)
 
     def _area(self) -> Area:
         """Пол для персонажа: рабочая область экрана без панели задач. Тень тоже влезает."""
@@ -1547,7 +1554,7 @@ class DesktopApp(QObject):
         if not saved and (house := self._state.get("house_pos")):
             saved = [
                 house[0] + YARD_X * self._scale,
-                house[1] + (GROUND_ROW + 1 - self.character.height) * self._scale,
+                house[1] + (GROUND_ROW + 1 - self.character.cells[1]) * self._scale,
             ]
         if saved:
             point = QPoint(int(saved[0]), int(saved[1]))
@@ -1613,7 +1620,7 @@ class DesktopApp(QObject):
     def _build_menu(self) -> QMenu:
         menu = QMenu()
         menu.addAction("Today's checklist", self.open_checklist)
-        menu.addAction("Bring raccoon here", self.summon)
+        menu.addAction("Bring pet here", self.summon)
         menu.addAction("Climb the edge", self.climb_now)
         self._sync_action = menu.addAction("Sync with the sheet now", self.sync_now)
         self._sync_action.setEnabled(self.sync is not None)

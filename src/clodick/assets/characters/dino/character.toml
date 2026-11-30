@@ -1,0 +1,60 @@
+# Персонаж cloDICK. Сгенерирован tools/dino_art.py — правьте генератор, не этот файл.
+id = "dino"
+name = "Dino"
+author = "cloDICK"
+description = "A round green T-rex, friendly like the emoji."
+size = [168, 168]
+# Гладкая картинка, не пиксель-арт: кадр подробнее экранного размера.
+detail = 6
+
+[animations.sit]
+sheet = "sit.png"
+count = 2
+
+[animations.look]
+sheet = "look.png"
+count = 2
+
+[animations.sleep]
+sheet = "sleep.png"
+count = 2
+
+[animations.wave]
+sheet = "wave.png"
+count = 2
+
+[animations.walk]
+sheet = "walk.png"
+count = 4
+
+[animations.eat]
+sheet = "eat.png"
+count = 4
+
+[animations.clap]
+sheet = "clap.png"
+count = 2
+
+[animations.dance]
+sheet = "dance.png"
+count = 4
+
+[animations.tailwag]
+sheet = "tailwag.png"
+count = 2
+
+[animations.doze]
+sheet = "doze.png"
+count = 2
+
+[animations.stretch]
+sheet = "stretch.png"
+count = 2
+
+[animations.sing]
+sheet = "sing.png"
+count = 2
+
+[animations.hiccup]
+sheet = "hiccup.png"
+count = 2
